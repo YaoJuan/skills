@@ -23,7 +23,10 @@ back to paragraph/list defaults, endParaRPr, or spec-default values.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 from xml.etree import ElementTree as ET
+
+from svg_to_pptx.drawingml.utils import detect_text_lang, is_cjk_char
 
 from .color_resolver import ColorPalette, find_color_elem, resolve_color
 from .emu_units import (
@@ -62,6 +65,17 @@ class TextRun:
     strikethrough: bool = False
     letter_spacing_px: float = 0.0
     is_break: bool = False  # marks an a:br within a paragraph
+    hyperlink_href: str | None = None
+    formula_latex: str | None = None
+
+
+HyperlinkResolver = Callable[[str, str], str | None]
+InlineFormulaResolver = Callable[[ET.Element], tuple[str | None, str]]
+TextDiagnosticSink = Callable[[str, str, str], None]
+
+
+class TextImportError(ValueError):
+    """Report malformed DrawingML text in strict import mode."""
 
 
 @dataclass
@@ -90,6 +104,7 @@ class TextResult:
 
     svg: str = ""
     defs: list[str] = field(default_factory=list)
+    contains_inline_formula: bool = False
 
 
 VERTICAL_TEXT_MODES = {"eaVert", "vert", "wordArtVert", "wordArtVertRtl"}
@@ -112,6 +127,10 @@ def convert_txbody(
     fallback_run_props: tuple[ET.Element, ...] = (),
     id_prefix: str = "txt",
     id_seq: list[int] | None = None,
+    hyperlink_resolver: HyperlinkResolver | None = None,
+    inline_formula_resolver: InlineFormulaResolver | None = None,
+    strict: bool = False,
+    diagnostic_sink: TextDiagnosticSink | None = None,
 ) -> TextResult:
     """Convert <p:txBody> under the given shape geometry to SVG <text>(s)."""
     if tx_body is None:
@@ -124,6 +143,10 @@ def convert_txbody(
         fallback_lst_styles=fallback_lst_styles,
         fallback_run_props=fallback_run_props,
         slide_number=slide_number, id_prefix=id_prefix, id_seq=id_seq,
+        hyperlink_resolver=hyperlink_resolver,
+        inline_formula_resolver=inline_formula_resolver,
+        strict=strict,
+        diagnostic_sink=diagnostic_sink,
     )
     if not paragraphs or not _has_visible_text(paragraphs):
         return TextResult()
@@ -195,7 +218,12 @@ def convert_txbody(
         if cursor_y >= bottom_y:
             break
 
-    return TextResult(svg="\n".join(text_blocks), defs=_collect_text_defs(paragraphs))
+    svg = "\n".join(text_blocks)
+    return TextResult(
+        svg=svg,
+        defs=_collect_text_defs(paragraphs),
+        contains_inline_formula="data-pptx-inline-formula=" in svg,
+    )
 
 
 def is_vertical_txbody(tx_body: ET.Element | None, xfrm: Xfrm | None = None) -> bool:
@@ -222,6 +250,10 @@ def convert_vertical_txbody(
     fallback_run_props: tuple[ET.Element, ...] = (),
     id_prefix: str = "txt",
     id_seq: list[int] | None = None,
+    hyperlink_resolver: HyperlinkResolver | None = None,
+    inline_formula_resolver: InlineFormulaResolver | None = None,
+    strict: bool = False,
+    diagnostic_sink: TextDiagnosticSink | None = None,
 ) -> TextResult:
     """Render East Asian vertical text as upright stacked glyphs.
 
@@ -239,6 +271,10 @@ def convert_vertical_txbody(
         fallback_lst_styles=fallback_lst_styles,
         fallback_run_props=fallback_run_props,
         slide_number=slide_number, id_prefix=id_prefix, id_seq=id_seq,
+        hyperlink_resolver=hyperlink_resolver,
+        inline_formula_resolver=inline_formula_resolver,
+        strict=strict,
+        diagnostic_sink=diagnostic_sink,
     )
     runs = [
         run
@@ -278,12 +314,15 @@ def convert_vertical_txbody(
         if first_run is None:
             first_run = run
             first_baseline = baseline_y
-            spans.append(f"<tspan{tspan_attrs}>{_xml_escape(char)}</tspan>")
+            run_span = f"<tspan{tspan_attrs}>{_xml_escape(char)}</tspan>"
+            spans.append(_wrap_run_hyperlink(run_span, run))
         else:
             dy = baseline_y - (previous_baseline or baseline_y)
+            run_span = f"<tspan{tspan_attrs}>{_xml_escape(char)}</tspan>"
+            linked_span = _wrap_run_hyperlink(run_span, run)
             spans.append(
-                f'<tspan x="{fmt_num(center_x)}" dy="{fmt_num(dy)}"'
-                f"{tspan_attrs}>{_xml_escape(char)}</tspan>"
+                f'<tspan x="{fmt_num(center_x)}" dy="{fmt_num(dy)}">'
+                f"{linked_span}</tspan>"
             )
         previous_baseline = baseline_y
         cursor_y += advance
@@ -295,6 +334,7 @@ def convert_vertical_txbody(
     return TextResult(
         svg=f"<text{attrs}>{''.join(spans)}</text>",
         defs=_collect_text_defs(paragraphs),
+        contains_inline_formula=False,
     )
 
 
@@ -372,6 +412,10 @@ def _parse_paragraphs(
     slide_number: int | None = None,
     id_prefix: str = "txt",
     id_seq: list[int] | None = None,
+    hyperlink_resolver: HyperlinkResolver | None = None,
+    inline_formula_resolver: InlineFormulaResolver | None = None,
+    strict: bool = False,
+    diagnostic_sink: TextDiagnosticSink | None = None,
 ) -> list[TextParagraph]:
     """Walk <a:p> children producing TextParagraph objects."""
     paragraphs: list[TextParagraph] = []
@@ -391,6 +435,10 @@ def _parse_paragraphs(
             default_font_size_px=default_font_size_px,
             slide_number=slide_number,
             id_prefix=id_prefix, id_seq=id_seq,
+            hyperlink_resolver=hyperlink_resolver,
+            inline_formula_resolver=inline_formula_resolver,
+            strict=strict,
+            diagnostic_sink=diagnostic_sink,
         )
         paragraphs.append(para)
 
@@ -410,6 +458,10 @@ def _parse_paragraph(
     slide_number: int | None = None,
     id_prefix: str = "txt",
     id_seq: list[int] | None = None,
+    hyperlink_resolver: HyperlinkResolver | None = None,
+    inline_formula_resolver: InlineFormulaResolver | None = None,
+    strict: bool = False,
+    diagnostic_sink: TextDiagnosticSink | None = None,
 ) -> TextParagraph:
     para = TextParagraph()
 
@@ -450,6 +502,9 @@ def _parse_paragraph(
             default_fill=default_fill,
             default_font_size_px=default_font_size_px,
             id_prefix=id_prefix, id_seq=id_seq,
+            hyperlink_resolver=hyperlink_resolver,
+            strict=strict,
+            diagnostic_sink=diagnostic_sink,
         )
 
     for child in list(p_elem):
@@ -486,6 +541,20 @@ def _parse_paragraph(
                 text = str(slide_number)
             if text:
                 para.runs.append(resolved_run(text, rpr))
+        elif (
+            child.tag
+            == "{http://schemas.microsoft.com/office/drawing/2010/main}m"
+            and inline_formula_resolver is not None
+        ):
+            latex, preview = inline_formula_resolver(child)
+            if preview:
+                formula_rpr = next(
+                    child.iter(f"{{{NS['a']}}}rPr"),
+                    None,
+                )
+                run = resolved_run(preview, formula_rpr)
+                run.formula_latex = latex
+                para.runs.append(run)
 
     return para
 
@@ -515,6 +584,9 @@ def _build_run(
     default_font_size_px: float = DEFAULT_FONT_SIZE_PX,
     id_prefix: str = "txt",
     id_seq: list[int] | None = None,
+    hyperlink_resolver: HyperlinkResolver | None = None,
+    strict: bool = False,
+    diagnostic_sink: TextDiagnosticSink | None = None,
 ) -> TextRun:
     """Resolve a single <a:r> run from its rPr and fallback run properties."""
     style_chain = (
@@ -537,8 +609,19 @@ def _build_run(
     if spc is not None:
         try:
             letter_spacing_px = float(spc) / 100.0 * 4.0 / 3.0  # pt -> px
-        except ValueError:
-            pass
+        except ValueError as exc:
+            message = (
+                f"Invalid DrawingML a:rPr@spc value {spc!r}; expected a numeric "
+                "hundredths-of-a-point value"
+            )
+            if strict:
+                raise TextImportError(message) from exc
+            if diagnostic_sink is not None:
+                diagnostic_sink(
+                    "text-letter-spacing-normalized",
+                    message,
+                    "use zero letter spacing for this run",
+                )
 
     # Color
     fill = default_fill
@@ -576,13 +659,41 @@ def _build_run(
     latin_face = _typeface_chain(style_chain, "latin")
     ea_face = _typeface_chain(style_chain, "ea")
     cs_face = _typeface_chain(style_chain, "cs")
+    lang = _attr_chain(style_chain, "lang")
+    alt_lang = _attr_chain(style_chain, "altLang")
 
     # Resolve theme refs (e.g. typeface="+mn-lt" / "+mj-ea")
-    latin_face = _resolve_theme_typeface(latin_face, theme_fonts)
-    ea_face = _resolve_theme_typeface(ea_face, theme_fonts)
-    cs_face = _resolve_theme_typeface(cs_face, theme_fonts)
+    latin_face = _resolve_theme_typeface(
+        latin_face,
+        theme_fonts,
+        text=text,
+        lang=lang,
+        alt_lang=alt_lang,
+    )
+    ea_face = _resolve_theme_typeface(
+        ea_face,
+        theme_fonts,
+        text=text,
+        lang=lang,
+        alt_lang=alt_lang,
+    )
+    cs_face = _resolve_theme_typeface(
+        cs_face,
+        theme_fonts,
+        text=text,
+        lang=lang,
+        alt_lang=alt_lang,
+    )
 
     font_family = _build_font_stack(latin_face, ea_face, cs_face)
+    hyperlink_href: str | None = None
+    if rpr is not None and hyperlink_resolver is not None:
+        hyperlink = rpr.find("a:hlinkClick", NS)
+        if hyperlink is not None:
+            hyperlink_href = hyperlink_resolver(
+                hyperlink.attrib.get(f"{{{NS['r']}}}id", ""),
+                hyperlink.attrib.get("action", ""),
+            )
 
     return TextRun(
         text=text,
@@ -596,6 +707,7 @@ def _build_run(
         underline=underline,
         strikethrough=strikethrough,
         letter_spacing_px=letter_spacing_px,
+        hyperlink_href=hyperlink_href,
     )
 
 
@@ -698,8 +810,63 @@ def _typeface_chain(
     return None
 
 
-def _resolve_theme_typeface(face: str | None, theme_fonts: dict[str, str]) -> str | None:
-    """Theme references look like '+mj-lt' (major latin) / '+mn-ea' (minor EA)."""
+def _theme_script_from_lang(lang: str | None) -> str | None:
+    """Map a DrawingML language tag to one theme supplemental-script key."""
+    if not lang:
+        return None
+    normalized = lang.strip().replace("_", "-").lower()
+    if not normalized:
+        return None
+    parts = normalized.split("-")
+    primary = parts[0]
+    if primary == "ja":
+        return "Jpan"
+    if primary == "ko":
+        return "Hang"
+    if primary != "zh":
+        return None
+    if any(part in {"hant", "cht", "tw", "hk", "mo"} for part in parts[1:]):
+        return "Hant"
+    return "Hans"
+
+
+def _theme_script_from_text(text: str) -> str | None:
+    """Infer a CJK theme script from glyph ranges, defaulting plain Han to Hans."""
+    if any(
+        0x3100 <= ord(char) <= 0x312F
+        or 0x31A0 <= ord(char) <= 0x31BF
+        for char in text
+    ):
+        return "Hant"
+    return {
+        "ko-KR": "Hang",
+        "ja-JP": "Jpan",
+        "zh-CN": "Hans",
+    }.get(detect_text_lang(text))
+
+
+def _run_theme_script(
+    text: str,
+    lang: str | None,
+    alt_lang: str | None,
+) -> str | None:
+    """Resolve EA script from run language first, then alternate language/text."""
+    return (
+        _theme_script_from_lang(lang)
+        or _theme_script_from_lang(alt_lang)
+        or _theme_script_from_text(text)
+    )
+
+
+def _resolve_theme_typeface(
+    face: str | None,
+    theme_fonts: dict[str, str],
+    *,
+    text: str = "",
+    lang: str | None = None,
+    alt_lang: str | None = None,
+) -> str | None:
+    """Resolve DrawingML major/minor Latin, EA, and complex-script tokens."""
     if not face or not face.startswith("+"):
         return face
     code = face[1:]
@@ -707,10 +874,31 @@ def _resolve_theme_typeface(face: str | None, theme_fonts: dict[str, str]) -> st
         return theme_fonts.get("majorLatin") or face
     if code == "mn-lt":
         return theme_fonts.get("minorLatin") or face
-    if code == "mj-ea":
-        return theme_fonts.get("majorEastAsia") or theme_fonts.get("majorLatin") or face
-    if code == "mn-ea":
-        return theme_fonts.get("minorEastAsia") or theme_fonts.get("minorLatin") or face
+    if code in {"mj-ea", "mn-ea"}:
+        prefix = "major" if code.startswith("mj") else "minor"
+        script = _run_theme_script(text, lang, alt_lang)
+        script_face = (
+            theme_fonts.get(f"{prefix}Script{script}")
+            if script is not None else None
+        )
+        return (
+            theme_fonts.get(f"{prefix}EastAsia")
+            or script_face
+            or theme_fonts.get(f"{prefix}Latin")
+            or face
+        )
+    if code == "mj-cs":
+        return (
+            theme_fonts.get("majorComplexScript")
+            or theme_fonts.get("majorLatin")
+            or face
+        )
+    if code == "mn-cs":
+        return (
+            theme_fonts.get("minorComplexScript")
+            or theme_fonts.get("minorLatin")
+            or face
+        )
     return face
 
 
@@ -848,11 +1036,7 @@ def _collect_text_defs(paragraphs: list[TextParagraph]) -> list[str]:
 
 def _is_cjk(ch: str) -> bool:
     """Check if a character is CJK (Chinese/Japanese/Korean) or full-width."""
-    cp = ord(ch)
-    return (0x4E00 <= cp <= 0x9FFF or 0x3400 <= cp <= 0x4DBF or
-            0x2E80 <= cp <= 0x2EFF or 0x3000 <= cp <= 0x303F or
-            0xFF00 <= cp <= 0xFFEF or 0xF900 <= cp <= 0xFAFF or
-            0x20000 <= cp <= 0x2A6DF)
+    return is_cjk_char(ch)
 
 
 def _char_width(ch: str, font_size: float, bold: bool) -> float:
@@ -962,6 +1146,14 @@ def _wrap_paragraph_into_lines(
             continue
         if not run.text:
             continue
+        if run.formula_latex is not None:
+            width = _estimate_run_width(run.text, run)
+            if lines[-1] and cur_w + width > max_width:
+                lines.append([])
+                cur_w = 0.0
+            lines[-1].append(_copy_run(run, text=run.text))
+            cur_w += width
+            continue
         text = run.text
         i = 0
         while i < len(text):
@@ -1031,6 +1223,8 @@ def _copy_run(run: TextRun, *, text: str) -> TextRun:
         underline=run.underline,
         strikethrough=run.strikethrough,
         letter_spacing_px=run.letter_spacing_px,
+        hyperlink_href=run.hyperlink_href,
+        formula_latex=run.formula_latex,
     )
 
 
@@ -1144,18 +1338,39 @@ def _emit_paragraph(
                     f'dy="{fmt_num(line_advance)}"></tspan>'
                 )
             continue
+        line_has_hyperlink = any(run.hyperlink_href for run in line)
+        if line_has_hyperlink:
+            run_spans = ''.join(
+                _wrap_run_hyperlink(
+                    _run_tspan_markup(run),
+                    run,
+                )
+                for run in line
+            )
+            position_attrs = (
+                f' x="{fmt_num(anchor_x)}" dy="{fmt_num(line_advance)}"'
+                if line_advance is not None
+                else ''
+            )
+            spans.append(f'<tspan{position_attrs}>{run_spans}</tspan>')
+            continue
         for run_idx, run in enumerate(line):
             attrs = _run_tspan_attrs(run)
             if run_idx == 0 and line_advance is not None:
-                spans.append(
-                    f'<tspan x="{fmt_num(anchor_x)}" '
-                    f'dy="{fmt_num(line_advance)}"'
-                    f'{attrs}>{_xml_escape(run.text)}</tspan>'
-                )
+                if run.formula_latex is not None:
+                    spans.append(
+                        f'<tspan x="{fmt_num(anchor_x)}" '
+                        f'dy="{fmt_num(line_advance)}">'
+                        f'{_run_tspan_markup(run)}</tspan>'
+                    )
+                else:
+                    spans.append(
+                        f'<tspan x="{fmt_num(anchor_x)}" '
+                        f'dy="{fmt_num(line_advance)}"'
+                        f'{attrs}>{_xml_escape(run.text)}</tspan>'
+                    )
             else:
-                spans.append(
-                    f"<tspan{attrs}>{_xml_escape(run.text)}</tspan>"
-                )
+                spans.append(_run_tspan_markup(run))
 
     base_attrs = _text_base_attrs(first_run, anchor_x, first_baseline, text_anchor)
     return f"<text{base_attrs}>{''.join(spans)}</text>"
@@ -1197,11 +1412,12 @@ def _run_tspan_attrs(run: TextRun) -> str:
     """Per-run overrides on a <tspan>. Only emit attributes that differ from
     the run that drove the parent <text> (we keep things simple: emit only
     overrides that can plausibly change run-to-run, never re-emit common
-    defaults). For v1 we just always emit fill / font-size / weight to be
-    safe — tspan inherits when omitted, so callers can simplify later.
+    defaults). For v1 we always emit fill, font family, and font size so each
+    imported run keeps its resolved typeface even when adjacent runs differ.
     """
     parts = [
         f'fill="{run.fill}"',
+        f'font-family="{run.font_family}"',
         f'font-size="{fmt_num(run.font_size_px)}"',
     ]
     if run.fill_opacity < 1.0:
@@ -1221,6 +1437,27 @@ def _run_tspan_attrs(run: TextRun) -> str:
     if run.letter_spacing_px:
         parts.append(f'letter-spacing="{fmt_num(run.letter_spacing_px)}"')
     return " " + " ".join(parts)
+
+
+def _run_tspan_markup(run: TextRun) -> str:
+    formula_attr = ""
+    if run.formula_latex is not None:
+        formula_attr = (
+            ' data-pptx-inline-formula="'
+            + _xml_escape(run.formula_latex)
+            + '"'
+        )
+    return (
+        f"<tspan{_run_tspan_attrs(run)}{formula_attr}>"
+        f"{_xml_escape(run.text)}</tspan>"
+    )
+
+
+def _wrap_run_hyperlink(markup: str, run: TextRun) -> str:
+    """Wrap one visible SVG run in the canonical hyperlink carrier."""
+    if not run.hyperlink_href:
+        return markup
+    return f'<a href="{_xml_escape(run.hyperlink_href)}">{markup}</a>'
 
 
 def _xml_escape(text: str) -> str:

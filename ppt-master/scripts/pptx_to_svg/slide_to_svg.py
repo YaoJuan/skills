@@ -42,6 +42,7 @@ from pptx_effects import (
     txbody_has_run_effects,
     unsupported_effect_metadata,
 )
+from hyperlink_contract import SHAPE_HYPERLINK_ATTR
 
 from .color_resolver import ColorPalette, find_color_elem, resolve_color
 from .chart_to_svg import CHART_URI, CHARTEX_URI, extract_native_chart_payload
@@ -53,10 +54,18 @@ from .effect_to_svg import (
 )
 from .emu_units import NS, Xfrm, fmt_num, format_canvas_px_from_emu
 from .fill_to_svg import FillResult, resolve_fill
+from .formula_import import (
+    A14_NS,
+    FormulaImport,
+    FormulaImportError,
+    import_formula,
+    opaque_formula_preview,
+)
 from .import_diagnostics import (
     ImportDiagnostic,
     append_diagnostic,
 )
+from .hyperlinks import resolve_click_hyperlink
 from .ln_to_svg import StrokeResult, resolve_stroke
 from .ooxml_loader import (
     OoxmlPackage,
@@ -64,7 +73,12 @@ from .ooxml_loader import (
     SlideRef,
     inherited_shape_visibility,
 )
-from .pic_to_svg import convert_blip_fill, convert_picture
+from .pic_to_svg import (
+    MediaResolutionError,
+    PictureResult,
+    convert_blip_fill,
+    convert_picture,
+)
 from .prstgeom_to_svg import GeomResult, convert_prst_geom
 from .preset_svg_markup import serialize_preset_layers
 from .shape_walker import (
@@ -151,6 +165,43 @@ class AssemblyContext:
         self.diagnose(code, message, fallback)
 
 
+def _diagnose_picture_result(
+    ctx: AssemblyContext,
+    result: PictureResult,
+) -> None:
+    """Project recoverable picture losses into the import report."""
+    for diagnostic in result.diagnostics:
+        ctx.diagnose(
+            diagnostic.code,
+            diagnostic.message,
+            diagnostic.fallback,
+        )
+
+
+def _resolve_svg_hyperlink(
+    ctx: AssemblyContext,
+    relationship_id: str,
+    action: str,
+) -> str | None:
+    """Resolve one source-part click link or record its explicit loss."""
+    resolution = resolve_click_hyperlink(
+        ctx.slide_part.rels,
+        relationship_id,
+        action,
+        slide_index_by_part=ctx.pkg.slide_index_by_part,
+    )
+    if resolution.error is None:
+        return resolution.href
+    if ctx.strict:
+        raise ValueError(resolution.error)
+    ctx.diagnose(
+        "hyperlink-omitted",
+        resolution.error,
+        "retain the object and omit only its unsupported click link",
+    )
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Public entry
 # ---------------------------------------------------------------------------
@@ -214,7 +265,7 @@ def assemble_slide(
                 ctx, canvas_w, canvas_h,
             )
         )
-    except ValueError as exc:
+    except (ValueError, MediaResolutionError) as exc:
         if strict:
             raise
         ctx.diagnose(
@@ -340,7 +391,7 @@ def assemble_part_solo(
     )
     try:
         bg_xml = _emit_part_background(fake_slide, ctx, canvas_w, canvas_h)
-    except ValueError as exc:
+    except (ValueError, MediaResolutionError) as exc:
         if strict:
             raise
         ctx.diagnose(
@@ -457,8 +508,9 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
                 media_subdir=ctx.media_subdir,
                 embed_inline=ctx.embed_images,
                 asset_name_map=ctx.asset_name_map,
+                strict=ctx.strict,
             )
-        except ValueError as exc:
+        except (ValueError, MediaResolutionError) as exc:
             if ctx.strict:
                 raise
             ctx.diagnose(
@@ -467,6 +519,7 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
                 "omit the image fill and retain shape geometry/text",
             )
         else:
+            _diagnose_picture_result(ctx, blip_result)
             if blip_result.svg:
                 blip_image = _clip_blip_image(blip_result.svg, geom, ctx)
                 ctx.media.update(blip_result.media)
@@ -478,6 +531,33 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
         node.inherited_body_properties,
     )
     is_vertical = is_vertical_txbody(tx_body, node.xfrm)
+    block_formula = _block_formula_zone(tx_body)
+    block_formula_failed = False
+    if block_formula is not None and not is_vertical:
+        try:
+            carrier_error = _block_formula_carrier_error(
+                node,
+                top_level=top_level,
+            )
+            if carrier_error is not None:
+                raise FormulaImportError(carrier_error)
+            imported_formula = import_formula(block_formula, display=True)
+        except FormulaImportError as exc:
+            _diagnose_formula_fallback(ctx, exc)
+            block_formula_failed = True
+        else:
+            return _render_block_formula(
+                node,
+                ctx,
+                imported_formula,
+                top_level=top_level,
+            )
+    inline_formula_resolver = _prepare_inline_formula_resolver(
+        tx_body,
+        ctx,
+        allow_native=not is_vertical,
+        force_opaque=block_formula_failed,
+    )
     local_has_run_effects = txbody_has_run_effects(source_tx_body)
     inherited_has_run_effects = txbody_has_run_effects(
         *node.inherited_lst_styles
@@ -512,6 +592,14 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
                 fallback_lst_styles=node.inherited_lst_styles,
                 id_prefix=f"{ctx.group_id_prefix}txt",
                 id_seq=ctx.grad_seq,
+                hyperlink_resolver=lambda rid, action: _resolve_svg_hyperlink(
+                    ctx,
+                    rid,
+                    action,
+                ),
+                inline_formula_resolver=inline_formula_resolver,
+                strict=ctx.strict,
+                diagnostic_sink=ctx.diagnose,
             )
         else:
             text_result = convert_txbody(
@@ -523,6 +611,14 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
                 fallback_lst_styles=node.inherited_lst_styles,
                 id_prefix=f"{ctx.group_id_prefix}txt",
                 id_seq=ctx.grad_seq,
+                hyperlink_resolver=lambda rid, action: _resolve_svg_hyperlink(
+                    ctx,
+                    rid,
+                    action,
+                ),
+                inline_formula_resolver=inline_formula_resolver,
+                strict=ctx.strict,
+                diagnostic_sink=ctx.diagnose,
             ) if tx_body is not None else TextResult()
     except ValueError as exc:
         if ctx.strict:
@@ -561,7 +657,11 @@ def _convert_shape(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) ->
         inner_parts.append(blip_image)
     if geom_xml:
         inner_parts.append(geom_xml)
-    if source_tx_body is not None and geom is not None:
+    if (
+        source_tx_body is not None
+        and geom is not None
+        and not text_result.contains_inline_formula
+    ):
         inner_parts.append(
             _txbody_metadata(
                 source_tx_body,
@@ -623,6 +723,214 @@ def _effective_placeholder_tx_body(
                 body_pr.append(copy.deepcopy(inherited_child))
                 local_names.add(inherited_child.tag.rsplit("}", 1)[-1])
     return effective
+
+
+def _block_formula_zone(tx_body: ET.Element | None) -> ET.Element | None:
+    """Return the sole block-math zone from a canonical formula text body."""
+    if tx_body is None:
+        return None
+    paragraphs = tx_body.findall("a:p", NS)
+    if len(paragraphs) != 1:
+        return None
+    paragraph = paragraphs[0]
+    formula_zones = [
+        child
+        for child in paragraph
+        if child.tag == f"{{{A14_NS}}}m"
+    ]
+    allowed = {
+        f"{{{NS['a']}}}pPr",
+        f"{{{NS['a']}}}endParaRPr",
+        f"{{{A14_NS}}}m",
+    }
+    if len(formula_zones) != 1 or any(
+        child.tag not in allowed
+        for child in paragraph
+        if isinstance(child.tag, str)
+    ):
+        return None
+    root_children = [
+        child for child in formula_zones[0] if isinstance(child.tag, str)
+    ]
+    if (
+        len(root_children) != 1
+        or root_children[0].tag
+        != "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMathPara"
+    ):
+        return None
+    return formula_zones[0]
+
+
+def _block_formula_carrier_error(
+    node: ShapeNode,
+    *,
+    top_level: bool,
+) -> str | None:
+    """Reject block carriers whose non-formula state would be discarded."""
+    if not top_level:
+        return "grouped block formula carrier is not reversible"
+    if (
+        node.xfrm.rot
+        or node.xfrm.flip_h
+        or node.xfrm.flip_v
+        or node.effective_rotation
+    ):
+        return "block formula carrier rotation or flip is not reversible"
+    if node.placeholder is not None:
+        return "block formula carrier cannot retain placeholder ownership"
+    if node.hyperlink_rid or node.hyperlink_action:
+        return "block formula carrier hyperlink is not reversible"
+    if node.xml.find("p:style", NS) is not None:
+        return "block formula carrier style reference is not reversible"
+
+    sp_pr = node.xml.find("p:spPr", NS)
+    if sp_pr is None:
+        return "block formula carrier is missing p:spPr"
+    preset = sp_pr.find("a:prstGeom", NS)
+    if preset is None or preset.get("prst") != "rect":
+        return "block formula carrier must use rectangular geometry"
+    if any(
+        sp_pr.find(path, NS) is not None
+        for path in (
+            "a:solidFill",
+            "a:gradFill",
+            "a:pattFill",
+            "a:blipFill",
+            "a:grpFill",
+            "a:effectLst",
+            "a:effectDag",
+            "a:scene3d",
+            "a:sp3d",
+        )
+    ):
+        return "block formula carrier paint or effect is not reversible"
+    line = sp_pr.find("a:ln", NS)
+    if line is not None and line.find("a:noFill", NS) is None:
+        return "block formula carrier line is not reversible"
+    return None
+
+
+def _prepare_inline_formula_resolver(
+    tx_body: ET.Element | None,
+    ctx: AssemblyContext,
+    *,
+    allow_native: bool,
+    force_opaque: bool = False,
+):
+    """Build one all-or-opaque resolver for formula runs in a text body."""
+    if tx_body is None:
+        return None
+    zones = [
+        child
+        for paragraph in tx_body.findall("a:p", NS)
+        for child in paragraph
+        if child.tag == f"{{{A14_NS}}}m"
+    ]
+    if not zones:
+        return None
+
+    imported: dict[int, FormulaImport] = {}
+    failed = force_opaque
+    if not allow_native:
+        failed = True
+        _diagnose_formula_fallback(
+            ctx,
+            FormulaImportError(
+                "formula reconstruction is not supported inside vertical text"
+            ),
+        )
+    elif not force_opaque:
+        for zone in zones:
+            try:
+                imported[id(zone)] = import_formula(zone, display=False)
+            except FormulaImportError as exc:
+                failed = True
+                _diagnose_formula_fallback(ctx, exc)
+
+    def _resolve(zone: ET.Element) -> tuple[str | None, str]:
+        if failed:
+            return None, opaque_formula_preview(zone)
+        item = imported.get(id(zone))
+        if item is None:
+            return None, opaque_formula_preview(zone)
+        return item.latex, item.preview
+
+    return _resolve
+
+
+def _diagnose_formula_fallback(
+    ctx: AssemblyContext,
+    error: FormulaImportError,
+) -> None:
+    message = f"Office Math was not reconstructed: {error}"
+    if ctx.strict:
+        raise ValueError(message) from error
+    ctx.diagnose(
+        "formula-not-reconstructed",
+        message,
+        "render a linear text preview and preserve the relationship-free source txBody",
+    )
+
+
+def _render_block_formula(
+    node: ShapeNode,
+    ctx: AssemblyContext,
+    formula: FormulaImport,
+    *,
+    top_level: bool,
+) -> str:
+    """Emit one canonical block marker and a dependency-free SVG preview."""
+    x = fmt_num(node.xfrm.x)
+    y = fmt_num(node.xfrm.y)
+    width = fmt_num(node.xfrm.w)
+    height = fmt_num(node.xfrm.h)
+    align = formula.align
+    if align == "right":
+        preview_x = node.xfrm.x + node.xfrm.w
+        anchor = "end"
+    elif align == "left":
+        preview_x = node.xfrm.x
+        anchor = "start"
+    else:
+        preview_x = node.xfrm.x + node.xfrm.w / 2.0
+        anchor = "middle"
+    preview_y = node.xfrm.y + node.xfrm.h / 2.0 + formula.font_size_px * 0.35
+    payload = {
+        "latex": formula.latex,
+        "display": "block",
+        "font_size": formula.font_size_px,
+        "color": formula.color,
+        "align": align,
+        "language": formula.language,
+        "name": node.name or f"Formula {node.spid}",
+    }
+    metadata = (
+        '<metadata type="application/json">'
+        + _xml_escape(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        + "</metadata>"
+    )
+    preview = (
+        f'<text x="{fmt_num(preview_x)}" y="{fmt_num(preview_y)}" '
+        f'text-anchor="{anchor}" font-family="Cambria Math" '
+        f'font-size="{fmt_num(formula.font_size_px)}" '
+        f'fill="{_xml_escape(formula.color)}">'
+        f'{_xml_escape(formula.preview)}</text>'
+    )
+    return _wrap_shape_group(
+        metadata + "\n" + preview,
+        node,
+        ctx,
+        top_level=top_level,
+        extra_attrs=[
+            'data-pptx-replace-with="formula"',
+            'data-pptx-import-source="pptx"',
+            f'data-pptx-x="{x}"',
+            f'data-pptx-y="{y}"',
+            f'data-pptx-width="{width}"',
+            f'data-pptx-height="{height}"',
+            f'data-pptx-bounds="{x} {y} {width} {height}"',
+        ],
+    )
 
 
 def _txbody_metadata(
@@ -752,6 +1060,7 @@ def _build_geometry_xml(node: ShapeNode, sp_pr: ET.Element | None,
             ctx.palette,
             id_prefix="fx",
             id_seq=ctx.filter_seq,
+            target_rotation_degrees=node.effective_rotation,
         )
     except ValueError as exc:
         if ctx.strict:
@@ -892,6 +1201,8 @@ def _clip_blip_image(image_xml: str, geom: GeomResult | None,
     """Clip image fills to the owning shape geometry when it is not a plain rect."""
     if geom is None or geom.tag == "line":
         return image_xml
+    if geom.attrs.get("data-pptx-prst") == "rect":
+        return image_xml
     if geom.tag == "rect" and not geom.attrs.get("rx") and not geom.attrs.get("ry"):
         return image_xml
 
@@ -919,30 +1230,63 @@ def _inject_clip_path(image_xml: str, clip_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _convert_picture(node: ShapeNode, ctx: AssemblyContext, *, top_level: bool) -> str:
-    result = convert_picture(
-        node.xml, node.xfrm, ctx.slide_part, ctx.pkg,
-        media_subdir=ctx.media_subdir,
-        embed_inline=ctx.embed_images,
-        asset_name_map=ctx.asset_name_map,
-    )
+    sp_pr = node.xml.find("p:spPr", NS)
+    geom = _resolve_geometry(node, sp_pr)
+    try:
+        result = convert_picture(
+            node.xml, node.xfrm, ctx.slide_part, ctx.pkg,
+            media_subdir=ctx.media_subdir,
+            embed_inline=ctx.embed_images,
+            asset_name_map=ctx.asset_name_map,
+            strict=ctx.strict,
+        )
+    except MediaResolutionError as exc:
+        if ctx.strict:
+            raise
+        ctx.diagnose(
+            "object-replaced",
+            str(exc),
+            "replace only this picture with a visible placeholder",
+        )
+        return _fallback_node_svg(node, ctx, top_level=top_level)
     if not result.svg:
         return ""
+    _diagnose_picture_result(ctx, result)
     ctx.media.update(result.media)
-    effect_metadata = unsupported_target_effect_metadata(
-        node.xml.find("p:spPr", NS),
-        "picture",
+    effect = convert_effects(
+        sp_pr,
+        ctx.palette,
+        id_prefix="fx",
+        id_seq=ctx.filter_seq,
+        target_rotation_degrees=node.effective_rotation,
     )
+    ctx.defs.extend(effect.defs)
+    effect_metadata = dict(effect.metadata)
     _diagnose_unsupported_effect(ctx, effect_metadata)
+    clipped_svg = _clip_blip_image(result.svg, geom, ctx)
+    picture_attrs = {**_object_metadata(node, ctx), **effect_metadata}
+    group_attrs = _metadata_group_attrs(effect_metadata)
+    if effect.filter_id is not None:
+        filter_attr = f"url(#{effect.filter_id})"
+        if (
+            clipped_svg.startswith("<svg")
+            or clipped_svg.startswith("<image clip-path=")
+        ):
+            # Keep the effect outside the crop viewport so shadows and glows
+            # remain visible beyond the picture geometry in SVG previews.
+            group_attrs.append(f'filter="{filter_attr}"')
+        else:
+            picture_attrs["filter"] = filter_attr
     picture_svg = _inject_root_svg_attrs(
-        result.svg,
-        {**_object_metadata(node, ctx), **effect_metadata},
+        clipped_svg,
+        picture_attrs,
     )
     return _wrap_shape_group(
         picture_svg,
         node,
         ctx,
         top_level=top_level,
-        extra_attrs=_metadata_group_attrs(effect_metadata),
+        extra_attrs=group_attrs,
     )
 
 
@@ -1041,11 +1385,30 @@ def _convert_graphic_fallback(node: ShapeNode, ctx: AssemblyContext,
                 extra_attrs=replacement_attrs,
             )
 
+    preview_svg = ""
+    if ctx.render_graphic_previews:
+        try:
+            preview_svg = _render_graphic_preview(node, ctx)
+        except MediaResolutionError as exc:
+            if ctx.strict:
+                raise
+            ctx.diagnose(
+                "preview-omitted",
+                str(exc),
+                "omit the missing baked preview and retain the native, "
+                "normalized, or placeholder fallback",
+            )
+
     chart_replacement_attrs: list[str] = []
     chart_payload_metadata = ""
     if uri in {CHART_URI, CHARTEX_URI}:
         rendered, chart_replacement_attrs, chart_payload_metadata = (
-            _render_graphic_chart(node, ctx, graphic_data)
+            _render_graphic_chart(
+                node,
+                ctx,
+                graphic_data,
+                preview_svg,
+            )
         )
         if rendered:
             inner = (
@@ -1061,17 +1424,25 @@ def _convert_graphic_fallback(node: ShapeNode, ctx: AssemblyContext,
                 extra_attrs=chart_replacement_attrs,
             )
 
-    if uri == "http://schemas.openxmlformats.org/presentationml/2006/ole" and ctx.render_graphic_previews:
-        rendered = _render_graphic_preview(node, ctx)
-        if rendered:
-            labelled = rendered + "\n" + _graphic_preview_label(node, "ole preview")
+    if uri == "http://schemas.openxmlformats.org/presentationml/2006/ole":
+        if preview_svg:
+            labelled = (
+                preview_svg
+                + "\n"
+                + _graphic_preview_label(node, "ole preview")
+            )
             return _wrap_shape_group(labelled, node, ctx, top_level=top_level)
 
-    if ctx.render_graphic_previews:
-        rendered = _render_graphic_preview(node, ctx)
-        if rendered:
-            labelled = rendered + "\n" + _graphic_preview_label(node, f"{uri.rsplit('/', 1)[-1]} preview")
-            return _wrap_shape_group(labelled, node, ctx, top_level=top_level)
+    if preview_svg:
+        labelled = (
+            preview_svg
+            + "\n"
+            + _graphic_preview_label(
+                node,
+                f"{uri.rsplit('/', 1)[-1]} preview",
+            )
+        )
+        return _wrap_shape_group(labelled, node, ctx, top_level=top_level)
 
     label = uri.rsplit("/", 1)[-1]
     placeholder = (
@@ -1139,6 +1510,13 @@ def _render_graphic_table(
         id_prefix=f"tbl{ctx.shape_seq[0]}",
         grad_seq=ctx.grad_seq,
         marker_seq=ctx.marker_seq,
+        hyperlink_resolver=lambda rid, action: _resolve_svg_hyperlink(
+            ctx,
+            rid,
+            action,
+        ),
+        strict=ctx.strict,
+        diagnostic_sink=ctx.diagnose,
     )
     if result.defs:
         ctx.defs.extend(result.defs)
@@ -1165,6 +1543,7 @@ def _render_graphic_chart(
     node: ShapeNode,
     ctx: AssemblyContext,
     graphic_data: ET.Element | None,
+    preview_svg: str,
 ) -> tuple[str, list[str], str]:
     """Return a chart fallback plus native Chart replacement metadata."""
     result = extract_native_chart_payload(
@@ -1187,9 +1566,7 @@ def _render_graphic_chart(
             f'{_xml_escape(result.native_status)}"'
         )
 
-    rendered = ""
-    if ctx.render_graphic_previews:
-        rendered = _render_graphic_preview(node, ctx)
+    rendered = preview_svg
     if rendered:
         replacement_attrs.append('data-pptx-fallback-kind="source-preview"')
     elif result.normalized_svg:
@@ -1239,9 +1616,11 @@ def _render_graphic_preview(node: ShapeNode, ctx: AssemblyContext) -> str:
         media_subdir=ctx.media_subdir,
         embed_inline=ctx.embed_images,
         asset_name_map=ctx.asset_name_map,
+        strict=ctx.strict,
     )
     if not result.svg:
         return ""
+    _diagnose_picture_result(ctx, result)
     ctx.media.update(result.media)
     return result.svg
 
@@ -1351,7 +1730,9 @@ def _emit_background_image(
         media_subdir=ctx.media_subdir,
         embed_inline=ctx.embed_images,
         asset_name_map=ctx.asset_name_map,
+        strict=ctx.strict,
     )
+    _diagnose_picture_result(ctx, result)
     if result.media:
         ctx.media.update(result.media)
     return result.svg
@@ -1363,16 +1744,36 @@ def _theme_background_fill(
     bg_ref: ET.Element,
 ) -> ET.Element | None:
     """Resolve p:bgRef idx into the theme background fill style list."""
+    def reject_invalid_idx(message: str) -> None:
+        if ctx.strict:
+            raise ValueError(message)
+        ctx.diagnose(
+            "theme-background-reference-omitted",
+            message,
+            "omit this part's theme background fill",
+        )
+
     idx_raw = bg_ref.attrib.get("idx")
     if not idx_raw:
+        reject_invalid_idx(
+            "Invalid p:bgRef@idx: expected a 1001-based theme fill index"
+        )
         return None
     try:
         idx = int(idx_raw)
     except ValueError:
+        reject_invalid_idx(
+            f"Invalid p:bgRef@idx value {idx_raw!r}; expected a 1001-based "
+            "theme fill index"
+        )
         return None
     # ECMA style matrix background fill references are 1001-based.
     bg_fill_index = idx - 1001
     if bg_fill_index < 0:
+        reject_invalid_idx(
+            f"Invalid p:bgRef@idx value {idx_raw!r}; expected a value of 1001 "
+            "or greater"
+        )
         return None
 
     theme = ctx.pkg.resolve_theme(slide.master)
@@ -1383,6 +1784,10 @@ def _theme_background_fill(
         return None
     fills = [child for child in list(fill_list) if isinstance(child.tag, str)]
     if bg_fill_index >= len(fills):
+        reject_invalid_idx(
+            f"Invalid p:bgRef@idx value {idx_raw!r}; theme background fill list "
+            f"contains {len(fills)} entries"
+        )
         return None
     return fills[bg_fill_index]
 
@@ -1487,7 +1892,21 @@ def _wrap_shape_group(
             )
     if transform:
         attrs.append(f'transform="{transform}"')
-    return f"<g {' '.join(attrs)}>\n{inner}\n</g>"
+    group_xml = f"<g {' '.join(attrs)}>\n{inner}\n</g>"
+    if node.hyperlink_rid or node.hyperlink_action:
+        href = _resolve_svg_hyperlink(
+            ctx,
+            node.hyperlink_rid,
+            node.hyperlink_action,
+        )
+        if href is not None and '<a href=' in inner:
+            attrs.append(
+                f'{SHAPE_HYPERLINK_ATTR}="{_xml_escape(href)}"'
+            )
+            return f"<g {' '.join(attrs)}>\n{inner}\n</g>"
+        if href is not None:
+            return f'<a href="{_xml_escape(href)}">{group_xml}</a>'
+    return group_xml
 
 
 def _attrs_to_xml(attrs: dict[str, str]) -> str:

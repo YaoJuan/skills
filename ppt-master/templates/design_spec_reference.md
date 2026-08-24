@@ -33,6 +33,7 @@ Start with this exact heading order:
 | Project Name | <resolved project name> |
 | Canvas Format | <canonical format and dimensions> |
 | Page Count | <exact final count matching §IX> |
+| Primary Language | <confirmed canonical BCP-47 content tag> |
 | Target Audience | <confirmed audience> |
 | Communication Intent | <confirmed intent, including priority or sequence> |
 | Desired Audience Outcome | <confirmed observable outcome> |
@@ -42,10 +43,12 @@ Start with this exact heading order:
 | Reading Mode | <text, balanced, presentation, or the active non-PPT equivalent> |
 | Content Strategy | <confirmed material-divergence prose or balanced default> |
 | Design Style | <resolved design direction> |
-| Formula Policy | <mixed, render-all, or text-only> |
 | AI Image Acquisition Path | <confirmed path or not applicable> |
 | Generation Mode | <continuous or split> |
 | Spec Refinement | <enabled or disabled> |
+| Speaker Notes | <enabled or disabled> — <explicit user instruction, final Stage-2 proactive policy, workflow default, or enabled Narration Audio dependency> |
+| Custom Animations | <enabled or disabled> — <explicit instruction and object/all-motion scope, final Stage-2 proactive policy, or workflow default> |
+| Narration Audio | <enabled or disabled> — <explicit user instruction, final Stage-2 proactive policy, or workflow default> |
 | Created Date | <YYYY-MM-DD> |
 
 ## II. Canvas Specification
@@ -90,11 +93,12 @@ Use these exact subsections and field shapes:
 
 ### Font Plan
 
-| Role | Chinese | English | Fallback tail |
-| --- | --- | --- | --- |
-| Title | <family> | <family> | <fallback> |
-| Body | <family> | <family> | <fallback> |
+| Role | Character (Reference) | Primary | English if non-English | Fallback tail |
+| --- | --- | --- | --- | --- |
+| Title | <category/modifier> | <family> | <family> | <fallback> |
+| Body | <category/modifier> | <family> | <family> | <fallback> |
 
+- **Typography upgrade (Reference)**: <post-export role substitution after target installation; omit if none>
 - **Title stack**: <complete ordered stack>
 - **Body stack**: <complete ordered stack>
 
@@ -109,30 +113,23 @@ Use these exact subsections and field shapes:
 
 ## V. Layout Principles
 
-### Page Structure
+### Deck-wide Direction
 
-- **Header area**: <rule>
-- **Content area**: <rule>
-- **Footer area**: <rule>
-
-### Spacing Specification
-
-| Element | Current Project |
-| --- | --- |
-| Safe margin | <value> |
-| Content block gap | <value> |
-| Icon-text gap | <value> |
+- **Hierarchy direction**: <how attention should move across a typical page>
+- **Composition tendency**: <non-binding macro direction; no coordinates or authoring method>
+- **Cross-page continuity**: <what may recur or vary across the roster>
+- **Spacing posture**: <dense, open, or variable behavior by page rhythm; no fixed gaps>
 
 ## VI. Icon Usage Specification
 
 - **Primary bundled library**: <one of chunk-filled / tabler-filled / tabler-outline / phosphor-duotone, or none>
-- **Brand-logo library**: <simple-icons when selected for real brand marks; omit otherwise>
+- **Brand-logo library**: <simple-icons when actual content requires prepared real brand marks; omit otherwise>
 
-| Purpose | Icon Path | Page |
-| --- | --- | --- |
+| Icon Path | Suitable Scenarios |
+| --- | --- |
 ```
 
-Preserve the confirmed Title/Body system, then add every Strategist-established recurring family override justified by the completed page plan. Append the same semantic role to the Font Plan table and add `- **<Role> stack**: <complete ordered stack>`. Typical optional roles include `Annotation`, `Footer`, `Footnote`, `Data`, `Emphasis`, `Quote`, and `Code`; add only roles that recur and intentionally differ. Add one compact `Role rationale` only when at least one such override is declared; otherwise omit it. The rationale does not become a lock field. Do not collapse distinct Title/Body stacks or discard a declared optional role. Treat every Font Size Hierarchy value as a role anchor: Executor may adjust one occurrence within anchor `±2px`; a short non-structural Hero/Display size may stay unlisted only while the same value is planned at most twice, and its third occurrence needs a named row. Add every recurring palette role and typography-size anchor established by the plan; do not enumerate one-off paint or font-family garnish. For confirmed custom directions, add the applicable `Mode References`, `Mode Behavior`, `Visual Style References`, and `Visual Style Behavior` lines under Theme Style. Include `Stroke Width` under §VI only for a stroke library. `simple-icons` may accompany the one primary bundled library and is recorded only when real brand marks were selected. The icon table records planned usage, but user-provided, template-carried, imported, custom, and other prepared SVGs under the project `icons/` directory remain usable without being forced into that stylistic selection. Leave the §VI table empty when no icons are used.
+Preserve Title/Body characters and resolved stacks; omit blank Typography upgrade and never place it in a stack. For each justified recurring family override, add the role to Font Plan plus `- **<Role> stack**: <complete ordered stack>`. Possible roles are `Annotation`, `Footer`, `Footnote`, `Data`, `Emphasis`, `Quote`, and `Code`; add only recurring, intentional differences. Add non-locked `Role rationale` only for an extra family. Do not collapse distinct Title/Body stacks or discard a declared optional role. Each Font Size Hierarchy value is a role anchor: Executor may vary one occurrence `±2px`; a short non-structural Hero/Display size may stay unlisted only while the same value is planned at most twice, and its third occurrence needs a named row. Add every recurring palette role and typography-size anchor established by the plan; do not enumerate one-off paint or font-family garnish. For confirmed custom directions, add the applicable `Mode References`, `Mode Behavior`, `Visual Style References`, and `Visual Style Behavior` lines under Theme Style. Include `Stroke Width` under §VI only for a stroke library. `simple-icons` may accompany the one primary bundled library and is recorded only when actual content requires real brand marks; it is never a separate confirmation choice. The icon table records the curated synced SVG pool and broad semantic scenarios, not exact page placement or mandatory use. User-provided, template-carried, imported, custom, and other prepared SVGs under the project `icons/` directory remain usable without being forced into that bundled selection. Leave the §VI table empty when no bundled or brand SVG icons are prepared. Illustrated icons are AI image resources: their production sheet and placed slice rows belong in §VIII, and only placed slices project to `spec_lock.md images`.
 
 When §VIII contains any `Acquire Via: ai` row, add this subsection under §III and preserve the complete confirmed AI direction:
 
@@ -148,13 +145,13 @@ For a selected custom rendering, also add `Image Rendering Behavior`; add `Image
 
 ### 2.3 Visualization and image resources
 
-Use the §VII table only when at least one real catalog reference is selected. Always keep the §VIII table, including when it has no data rows:
+Use the §VII table only when at least one real Chart/Table catalog reference is selected. Always keep the §VIII table, including when it has no data rows:
 
 ```markdown
 ## VII. Visualization Reference List
 
-| Page | Template | Usage |
-| --- | --- | --- |
+| Page | Family | Template | Usage |
+| --- | --- | --- | --- |
 
 ## VIII. Image Resource List
 
@@ -162,11 +159,24 @@ Use the §VII table only when at least one real catalog reference is selected. A
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 ```
 
-§VII is an optional page-local reference list. Each row records the page, catalog key, and a short semantic Usage—not geometry. The key derives `templates/charts/<key>.svg`; §IX remains authoritative over final type and realization. Omit an empty §VII and never add path, summary, runners-up, `no-template-match`, or `n/a`. Put unmatched fallbacks in §IX. Legacy wider rows remain readable; new specs use these three columns.
+§VII lists at most one `chart|table` reference per page: canonical Template key
+plus semantic Usage. Resolve `family/key`; never derive paths from bare keys.
+§IX owns child visuals, unmatched fallbacks, and qualitative relationships as
+free `Layout` / `Visualization` prose. Layout/Deck alone owns reusable
+PowerPoint structure. Omit empty §VII and recall diagnostics; legacy rows stay
+readable, while new specs use four columns.
 
-For every independent data chart or pure text-grid table, add `- **Native-ready**: yes|no` to its §IX Slide block. Choose `yes` only when the confirmed requirement or artifact afterlife benefits from an editable native data object; otherwise use `no`. Conceptual visualizations and incidental sparklines, KPI trends, or insets omit this field and remain ordinary SVG.
+In §IX `Visualization`, key every independent data chart/pure text-grid table
+in `kebab-case` and add one `Native-ready` map: `<key>=yes|no; ...`. Decide
+`yes` by default; use `no` only when the native payload cannot express that
+object. Qualitative relationships/read order remain unkeyed prose, as do
+incidental microvisuals.
 
-In §VIII, author every planned or explicitly required resource from the confirmed source boundary. Copy the selected `Layout pattern` id/name and modifiers verbatim; set `Crop Policy` to `adaptive` or `no-crop`; set `Acquire Via` to `ai`, `web`, `user`, `formula`, `placeholder`, or `slice`. Preserve unresolved required assets as `Pending` or `Needs-Manual` instead of dropping or reclassifying them.
+In §VIII, author every planned or explicitly required resource from the confirmed source boundary. Write one concise, non-empty `Layout pattern` suggestion in ordinary language; optionally cite hierarchical ids from the layout library when they help recall a technique. An image-led `adaptive` row names the page job the image resolves next to the composition serving it; a `no-crop` or supporting row keeps the concise suggestion alone. Set `Crop Policy` to `adaptive` or `no-crop`; set `Acquire Via` to `ai`, `web`, `user`, `placeholder`, or `slice`. Preserve unresolved required assets as `Pending` or `Needs-Manual` instead of dropping or reclassifying them. Native formulas never enter this table or `spec_lock.md images`.
+
+§VIII `Layout pattern` is a per-resource preference. When a page uses several images, repeats one image in multiple views, or combines an image with native overlays, describe the page-level relationship and participating resources in §IX `Layout` / `Images`; do not duplicate an unchanged resource row merely to encode animation sequencing.
+
+Put native paint/overlay intent in §IX `Layout` plus `Images` for imagery—not a new field; state semantic job/layering, while Executor chooses type, stops, opacity, and geometry.
 
 ### 2.4 Complete page roster and notes
 
@@ -180,13 +190,15 @@ Write one ordered Slide block per page. Slide count and order must equal §I `Pa
 #### Slide 01 - <page name>
 
 - **Audience move**: <audience state before → after>
-- **Layout**: <composition; include the chosen prototype when template-active>
+- **Layout**: <non-binding macro composition, hierarchy, and visual focus; include the chosen prototype when template-active>
 - **Title**: <preferred page title>
 - **Core message**: <one governing assertion>
 - **Content**: <complete intended on-slide content and hierarchy>
+- **Mathematical content**: <exact expression as a delimiter-free LaTeX body; omit when none>
 
 ## X. Speaker Notes Requirements
 
+- **Generation**: <enabled or disabled>
 - **Filename**: match each SVG filename under `notes/`
 - **Content**: <notes content and source-handling policy>
 - **Total duration**: <resolved duration>
@@ -194,9 +206,24 @@ Write one ordered Slide block per page. Slide count and order must equal §I `Pa
 - **Presentation purpose**: <inform, persuade, inspire, instruct, report, or resolved combination>
 ```
 
-Add `Visualization` and `Images` to a Slide block when it consumes §VII/§VIII rows or uses a page-local visualization. State whether `Visualization` is data-driven when source values determine geometry; this page-level declaration remains authoritative even when no catalog reference fits. Add `Native-ready: yes|no` only for independent data charts or pure text-grid tables. Add `Fact IDs` for sourced claims and `Data class: scenario` for invented demo values. Add `Cover impact` to P01 except on preservation paths; add `Closing impact` only when the final page genuinely resolves the deck. Roster ids/count/order and final content are authoritative. Image patterns preserve their selected semantic composition; chart rows only offer page-local references. Executor owns geometry, hierarchy, treatment, and sparse local garnish.
+When Speaker Notes is disabled, keep §X with only
+`- **Generation**: disabled`; do not write filename, duration, style, or purpose
+placeholders. An explicit notes-off/audio-on conflict blocks before authoring.
 
-For free-design pages, describe `Layout` through relationships, hierarchy, regions, and column spans; do not prescribe element-level `x`, `y`, `width`, or `height` or duplicate the global geometry in §II/§V. Exact coordinates belong to Executor SVG authoring. Preserve literal geometry only when the user explicitly requires it or a mirror/template preservation contract owns it.
+When an explicit final/literal narration script will become notes or generated
+audio, make §X `Content` name that source and say `preserve verbatim`; keep the
+full segmented script in `notes/total.md`, not in §IX or this Design Spec.
+
+Append the optional line only when the capability earns a place; never write an
+empty or `none` placeholder:
+
+```markdown
+- **Motion suggestion**: <communication job plus desired page-entry or reveal relationship/order>
+```
+
+Add `Mathematical content` whenever a Slide needs a mathematical expression preserved exactly. Store the expression body as valid LaTeX without `$...$`, `$$...$$`, `\(...\)`, or `\[...\]` source delimiters; the field does not classify inline versus structural use. This is content authority for [`native-formula.md`](../references/native-formula.md), not a formula policy, marker, or implementation request; Executor chooses ordinary text, inline native math, or block native math. Add `Visualization` / `Images` when a Slide consumes §VII/§VIII or uses a page-local visual model. Name every value-driven geometry, qualitative relationship, cell grid, and child visual here; only independent Chart/Table entries use object keys. Describe qualitative order, linkage, hierarchy, grouping, contrast, overlap, and reading path freely—not as a model name or grammar enum. §IX may choose a custom Chart/Table fallback. Native construction creates no Design Spec field; Executor discovers and selects it independently during realization. Add `Motion suggestion` whenever transition/reveal advice strengthens communication, regardless of the Custom Animations outcome; state purpose and semantic order/relationship, not registry keys, options, timing, ids, or coverage. The suggestion never activates animation execution by itself, creates content, or binds implementation. Describe required visible image states in `Layout` / `Images` only for an explicit motion requirement or an enabled Custom Animations outcome. Add keyed `Native-ready` only for independent data charts or pure text-grid tables, `Fact IDs` for sourced claims, and `Data class: scenario` for invented demo values. Except on preservation paths, `Cover impact` carries a binding hook and adaptable composition; apply the same split to `Closing impact` only when the deck genuinely resolves. Roster/order/content stay authoritative. §V/§IX layout, cover/closing composition, capability, motif, §VIII image-layout, and §VII Chart/Table directions remain References unless an explicit user/template/resource constraint promotes the named property; Executor considers each and may adopt, adapt, or decline it without upstream repair. Executor owns final geometry, hierarchy, treatment, and sparse local garnish.
+
+For free-design pages, describe `Layout` through relationships, hierarchy, visual focus, and optional macro region/span suggestions; do not prescribe element-level `x`, `y`, `width`, or `height`, fixed gaps, or an authoring method. Executor owns the final page composition and may depart from the recommendation while preserving its semantic job. Preserve literal geometry only when the user explicitly requires it or a mirror/template preservation contract owns it.
 
 ---
 
