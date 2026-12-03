@@ -1,19 +1,11 @@
 ---
 name: design-system-generator
-description: >
-  Generate a DESIGN.md design system file for AI coding agents (Claude Code, Google Stitch, etc.) to use when building UI.
-  Use this skill whenever the user wants to create, update, or extract a design system for their project.
-  Triggers include: "create a DESIGN.md", "generate a design system", "help me define my design system",
-  "I want consistent UI from my AI agent", "create design rules for Claude Code / Stitch / Cursor",
-  "extract design from this screenshot/mockup", "my project doesn't have a DESIGN.md",
-  "create design guidelines for my app", "design tokens", "UI style guide", any mention of DESIGN.md or design system,
-  or when the user uploads a UI screenshot and wants design rules extracted from it.
-  Supports WeChat Mini Program, Android App, iOS App, and Web platforms.
+description: 创建、更新或从设计参考提取 DESIGN.md；在用户要求设计系统、设计令牌或界面规范时使用。
 ---
 
 # Design System Generator
 
-Generate a DESIGN.md that AI coding agents (Claude Code, Google Stitch, etc.) can read to produce consistent, on-brand UI.
+Generate or update the requested DESIGN.md for consistent UI. Use the current project, supplied design and user choices; a missing DESIGN.md alone does not initiate this workflow.
 
 ## Step 1: Detect Mode
 
@@ -23,7 +15,7 @@ Determine which of these three input modes the user is in:
 |------|--------|--------|
 | **Describe** | User describes desired style in words ("I want a dark, minimal look") | Interview → generate |
 | **Extract** | User uploads screenshot / mockup / reference image | Extract tokens from image → generate |
-| **Bootstrap** | No DESIGN.md exists in project, or user says "I don't have one yet" | Ask key questions → generate opinionated defaults |
+| **Bootstrap** | User requests a new design system without an existing reference | Use project context and reasonable defaults; ask only for consequential missing choices |
 
 All three modes end with the same output: a complete DESIGN.md written to the project root (or presented for download).
 
@@ -50,7 +42,9 @@ If the user mentions multiple platforms, generate separate DESIGN.md files for e
 
 Ask only what you don't already know. Keep it conversational — one question at a time if the user seems less technical.
 
-**Required information:**
+Gather the following from the conversation, project or references. Missing optional preferences can use stated defaults; ask only when the answer materially changes the design.
+
+**Design inputs:**
 - Project name and purpose (1 sentence)
 - Target platform (if not already known)
 - Brand colors (primary, secondary) — hex preferred; if unknown, ask for mood words
@@ -76,7 +70,7 @@ When the user provides a screenshot or mockup image:
 6. Note any distinctive patterns: rounded corners, shadows, gradients, glassmorphism
 7. List key components visible: navigation bar, cards, buttons, inputs, tabs
 
-State your extracted values explicitly before writing the DESIGN.md so the user can correct anything.
+Record extracted values and uncertain inferences in the draft. Continue to the requested DESIGN.md without an extra confirmation when the brief is sufficient.
 
 ---
 
@@ -107,11 +101,7 @@ All DESIGN.md files share this core structure (platform files add/modify section
 
 ## Step 6: Save or Present
 
-- If running in **Claude Code**: write the file to `./DESIGN.md` in the project root and confirm path.
-- If running in **Claude.ai**: present the file as a downloadable artifact and tell the user to place it in their project root.
-
-After saving, tell the user:
-> "Drop this in your project root. Then in Claude Code, you can say: 'Using DESIGN.md, build me a [screen name]' and it will follow these design rules automatically."
+Write to the user's requested location. In a local project, update the existing DESIGN.md or create it at the project root; in a chat-only environment, deliver a usable file or copyable document. Use an online destination only when that matches the user's request. Report the final path and any material assumptions.
 
 ---
 
@@ -119,7 +109,7 @@ After saving, tell the user:
 
 If the user wants to update an existing DESIGN.md:
 1. Read the current file first
-2. Ask what they want to change (new colors? new component? platform change?)
+2. Apply the requested change; ask only if its target or outcome remains unclear after reading the request and current file
 3. Make targeted edits — don't rewrite sections that aren't changing
 4. Re-save
 

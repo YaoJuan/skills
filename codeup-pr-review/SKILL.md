@@ -1,6 +1,6 @@
 ---
 name: codeup-pr-review
-description: 评审团队成员提交到 Codeup 的合并请求（MR/PR）。当用户要 review 一个 MR/PR、说"帮我看看这个分支"、"评审一下 feature/xxx"、"review 这个合并请求"、给出一个待评审的分支名或 Codeup MR 链接、或要在合并前把关团队（含外包）提交的代码时，务必使用本 skill。即使用户只是丢来一个分支名而没说"评审"二字，只要意图是看别人提交的改动该不该合，也使用本 skill。
+description: 评审 Codeup 合并请求或明确要求评审的分支，给出可定位的问题和合并建议。
 ---
 
 # Codeup PR/MR 评审
@@ -17,23 +17,24 @@ description: 评审团队成员提交到 Codeup 的合并请求（MR/PR）。当
 
 - 必需：待评审的**源分支名**（如 `feature/lottery-trend-chart`）。
 - 可选：基线分支。不指定时按上面的规范自动推断。
-- 如果用户给的是 Codeup MR 链接而非分支名，先从页面/链接确认源分支名，再继续。
+- 如果用户给的是 Codeup MR 链接，先读取 MR 的源分支和目标分支；以实际目标分支为基线。未给 MR 目标时才采用团队默认值。
 
 ## 评审流程
 
 ### 第 1 步：准备工作区与 diff
 
-运行 bundled 脚本，它会 fetch、把源分支签出到独立 worktree（不打断当前工作区）、并生成相对基线的 diff：
+在待评审仓库中运行技能自带脚本。先从宿主提供的本技能路径得到技能目录，替换下例占位符；不要相对项目目录寻找 scripts。脚本会 fetch 明确的远端分支引用、创建唯一临时 worktree，并把 diff 放在工作树外：
 
 ```bash
-bash scripts/prepare-review.sh <源分支名> [基线分支]
+REVIEW_SKILL_DIR="<本 SKILL.md 所在目录的绝对路径>"
+bash "$REVIEW_SKILL_DIR/scripts/prepare-review.sh" <源分支名> [基线分支]
 ```
 
-脚本输出里会给出三个关键路径：`WORKTREE`（签出的完整代码，用于读上下文）、`DIFF_FILE`（本次 MR 的变更 diff）、`FILES_FILE`（变更文件清单）。
+每次调用都使用独立目录，不移除或复用既有工作树。脚本输出里会给出 `REVIEW_DIR`（本次临时目录）和三个关键路径：`WORKTREE`（签出的完整代码，用于读上下文）、`DIFF_FILE`（本次 MR 的变更 diff）、`FILES_FILE`（变更文件清单）。
 
 读取 `DIFF_FILE` 作为评审主体。**只评审 diff 中新增/修改的代码**，不要去评审未改动的既有代码。需要理解某处改动的上下文时，去 `WORKTREE` 里读对应的完整文件。
 
-> 若环境不便跑脚本，等价做法是：`git fetch origin` 后用 `git diff origin/<base>...origin/<branch>` 取 diff（三点语法基于稳定 merge-base，等价于 Codeup 上看到的 MR 变更）。
+> 若环境不便跑脚本，显式 fetch 源分支与基线分支到对应的 `refs/remotes/origin/*`（例如 `git fetch origin "+refs/heads/<branch>:refs/remotes/origin/<branch>" "+refs/heads/<base>:refs/remotes/origin/<base>"`，替换占位符后执行），再用 `git diff origin/<base>...origin/<branch>` 取 diff。不要假定窄 clone 的默认 fetch 覆盖所有分支；三点语法基于 merge-base。
 
 ### 第 2 步：按标准评审
 
@@ -80,10 +81,10 @@ bash scripts/prepare-review.sh <源分支名> [基线分支]
 
 ### 第 4 步：清理
 
-评审结束后移除临时 worktree：
+评审结束后确认这是本次脚本返回的 worktree，且其中没有需保留的修改，再移除。若移除因存在修改失败，检查并保留内容；不要强制删除。diff 和文件清单留在 `REVIEW_DIR`，按交付需要保留：
 
 ```bash
-git worktree remove --force <WORKTREE 路径>
+git worktree remove "<WORKTREE 路径>"
 ```
 
 ## 项目相关关注点（按实际技术栈裁剪）

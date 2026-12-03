@@ -23,10 +23,10 @@ layouts.md 使用的所有类（`h-hero` / `h-xl` / `h-sub` / `h-md` / `lead` / 
 | 小型面板组 | 统一 | `.frame-img.h-16` / `.frame-img.h-18`，同组必须同高 |
 | 左小图 + 右文字 | 1:1 或 3:2 | `.frame-img.r-1x1` 或 `.frame-img.r-3x2` |
 | 全屏主视觉 | 16:9 | `.frame-img.r-16x9` |
-| 信息图 / 截图再设计 | 16:9 或 16:10 | `.frame-img.r-16x9.fit-contain` 或 `.frame-img.r-16x10.fit-contain` |
+| 信息图 / 截图再设计 | 16:9 或 16:10 | 原始/密集文字图在比例类上加 `.fit-contain`；按槽位生成图用对应比例类铺满 |
 | 图文混排小插图 | 3:2 或 3:4 | `.frame-img.r-3x2` 或 `.frame-img.r-3x4` |
 
-图片必须包在 `<figure class="frame-img">` 里。默认照片会 `object-fit:cover + object-position:top center`,只裁底部,不裁顶/左/右。信息图和截图再设计必须加 `.fit-contain`,避免文字或标注被裁切。
+图片必须包在 `<figure class="frame-img">` 里。照片使用 cover 并按主体选择 object-position，不能假定只裁底部；原始截图/密集文字图用 `.fit-contain` 保真，按槽位生成的图按目标比例铺满。
 
 ### B2. 图片与内容的垂直对齐
 
@@ -378,7 +378,7 @@ layouts.md 使用的所有类（`h-hero` / `h-xl` / `h-sub` / `h-md` / `lead` / 
 
 **要点**：
 - 关键：每个 `frame-img` 必须写死 `height:NNvh`（不要用 `aspect-ratio`），否则网格会撑破
-- 图片会自动 `object-fit:cover + object-position:top`，只裁底部
+- 照片按主体位置使用 cover 并核对裁切；证据截图/密集文字用 contain 保真；槽位生成图按目标比例铺满
 - **图注在框内**:`figcaption.img-cap` 会显示在固定高度框的内部底边(模板已处理弹性收缩),不额外占外部高度;有图注时图片实际展示高度 ≈ NNvh − 4vh
 - 用 `.grid-3-3`（3×2）或 `.grid-3`（3×1）承载
 - 3×2 双行 + 图注时,`height:26vh` 是不压 foot 的上限;标题更长或加说明行时降到 `22vh`

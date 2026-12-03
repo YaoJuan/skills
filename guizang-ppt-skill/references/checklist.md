@@ -1,5 +1,6 @@
 # 质量检查清单（Checklist）
 
+适用范围：light/dark/hero 节奏、Layout 1–10 与衬线字体分工仅适用于杂志风 A。瑞士风 B 按版式锁和 Sxx 规则，封面/封底采用规定的 accent/split，不套用 A 的主题检查。共用的事实、保真、可读性和交互检查按本次改动范围执行。
 这个清单来自"一人公司"分享 PPT 的真实迭代过程。每一条都是踩过坑之后总结的，按重要性排序。
 
 生成 PPT 前，先通读一遍；生成后，逐项自检。
@@ -356,7 +357,7 @@ CSS 里 `.frame-img img` 已经预设 `object-position:top`，只裁底。
 
 **例外**：单张主视觉（非网格内）可以用 `aspect-ratio + max-height`，因为父容器会兜底。
 
-### 2b. 亮页面配暗 WebGL = 灰蒙蒙(主题切换没生效)
+### 2b. 亮页面配暗 WebGL = 灰蒙蒙(主题切换没生效)（仅风格 A）
 
 **现象**:所有 light 页面背景都像蒙了一层灰,甚至 hero light 也灰。
 
@@ -367,7 +368,7 @@ CSS 里 `.frame-img img` 已经预设 `object-position:top`，只裁底。
 - hero 页用 `hero light` / `hero dark`,正文页用 `light` / `dark`。只写 `hero` 不带主题色是坏的
 - 一个 deck 里必须至少有一个 **非 hero 的 light 页**,确保 body 有机会加 `light-bg`
 
-### 2b-2. 整个 deck 全是 light,没有节奏
+### 2b-2. 整个 deck 全是 light,没有节奏（仅风格 A）
 
 **现象**:除封面 `hero dark` 外,其余所有页面默认写 `light`——视觉平淡,没有呼吸感,白花花一片。
 
@@ -429,7 +430,7 @@ CSS 里 `.frame-img img` 已经预设 `object-position:top`，只裁底。
 
 **现象**:`aspect-ratio: 2592/1798` 这种从原图复制的比例,在不同屏幕下撑出奇怪的空白或溢出。
 
-**做法**:无论原图什么比例,占位器固定用标准比例 **16/10 / 4/3 / 3/2 / 1/1 / 16/9**。图片自动 `object-fit:cover + object-position:top`,顶部不裁,底部裁掉一点无伤大雅。
+**做法**:槽位固定用标准比例 **16/10 / 4/3 / 3/2 / 1/1 / 16/9**。照片按主体定位使用 cover；用户原始截图/密集文字用 contain 或背景画布保真；按槽位生成的图按目标比例铺满。裁切不得丢失关键证据。
 
 ### 5. 不要给图片加厚边框 / 阴影
 
@@ -584,10 +585,10 @@ JS 会动态算总页数并扩展底部翻页圆点，但 `.chrome` 里的 `XX /
 
 ```
 预检(生成前)
-  □ 已读过 template.html 的 <style>,确认所需类都存在
-  □ 已决定每页用哪个 Layout(1-10)
-  □ 已画出"主题节奏表":每页明确 hero dark / hero light / light / dark
-  □ 节奏表满足硬规则:无连续 3 页同主题 / 有 ≥1 hero dark + ≥1 hero light(8 页以上) / 至少有 1 个 dark 正文页
+  □ 已读所选风格模板的相关 <style>，确认所需类存在
+  □ 已选当前风格版式：A 用 Layout 1–10；B 用登记 Sxx
+  □ 风格 A：已画主题节奏表；风格 B：按锁定版式选择主题类
+  □ 风格 A 节奏表满足其 light/dark/hero 规则；不对风格 B 强制这些组合
   □ `<title>` 已改为实际 deck 标题(grep "[必填]" 应无结果)
   □ 瑞士风:封面是 `slide accent` 满屏 IKB + `<canvas class="ascii-bg">`(不是 `slide light` 白底)
   □ 瑞士风:封底是 `slide split` + 左 `b-accent` + ASCII canvas / 右 paper 3 条 takeaway,第 03 条用 var(--accent)
@@ -605,14 +606,14 @@ JS 会动态算总页数并扩展底部翻页圆点，但 `.chrome` 里的 `XX /
 排版
   □ 所有大标题没有出现 1 字 1 行的换行
   □ 图片网格用 height:Nvh 而非 aspect-ratio
-  □ 图片只裁底部，顶部和左右完整
+  □ 裁切按图像角色选择：截图/密集文字保真，照片核对主体，槽位生成图按目标比例铺满
   □ 衬线/非衬线字体分工符合模板
   □ Pipeline 多组之间有明显分隔
 
 视觉
   □ hero 页和 non-hero 页交替
   □ WebGL 背景在 hero 页可见
-  □ 图片有微弱圆角
+  □ 图片容器遵循当前风格：瑞士风直角；杂志风按模板，不强制圆角
   □ 没有沉重的阴影和边框
 
 交互
