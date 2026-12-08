@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "skill_id": "2420d5bf-756e-43f4-b153-1a1b17760443",
+  "path": "claude-ban-clean",
+  "path_key": "claude-ban-clean",
+  "enabled": true,
+  "tags": [],
+  "source": {
+    "type": "skillssh",
+    "ref": "pluviobyte/claude-ban-clean/claude-ban-clean",
+    "subpath": null,
+    "branch": null
+  }
+}
